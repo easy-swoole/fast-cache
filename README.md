@@ -4,18 +4,23 @@ FastCache 通过 Unix Socket 将请求发送给一个继承 EasySwoole Process `
 
 ## 使用方式
 
-3.x 需要 PHP 8.2+、Swoole 6.2+、EasySwoole Process 1.0.3+ 和 Composer。Socket 路径请使用应用可写目录下的绝对路径，每个服务实例使用独立路径，Socket 只供可信的应用进程访问。
+需要 PHP 8.2+、Swoole 6.2+、EasySwoole Process 1.0.3+ 和 Composer。Socket 路径请使用应用可写目录下的绝对路径，每个服务实例使用独立路径，Socket 只供可信的应用进程访问。
 
 ```php
 use EasySwoole\FastCache\Config;
 use EasySwoole\FastCache\FastCache;
+use EasySwoole\Process\ProcessRegistry;
 use Swoole\Http\Server;
 
 require __DIR__ . '/vendor/autoload.php';
 
-$server = new Server('127.0.0.1', 9501);
+$registry = new ProcessRegistry();
 $cache = new FastCache(new Config(['serverName' => 'my-app', 'tempDir' => '/tmp']));
-$cache->attachToServer($server);
+$cache->attachRegistry($registry);
+
+// 调用方选择将 Registry 中的进程挂到 Swoole Server。
+$server = new Server('127.0.0.1', 9501);
+$registry->attachToServer($server);
 
 $server->on('request', function ($request, $response) use ($cache): void {
     $cache->set('message', 'hello', ttl: 60);
@@ -25,7 +30,7 @@ $server->on('request', function ($request, $response) use ($cache): void {
 $server->start();
 ```
 
-可以用 `new FastCache()` 使用默认配置。缓存操作须在 Swoole 协程内调用，并等待 Socket 就绪。CLI 中可以用 `Swoole\Coroutine\run()` 建立协程环境。缓存进程启动时会清理上次异常退出留下的 Socket 文件。运行中的服务实例须使用各自独立的 Socket 路径。
+调用方创建 `ProcessRegistry`，通过 `$cache->attachRegistry($registry)` 注册缓存进程，然后自行选择进程的托管和启动方式。同一个 Registry 可以集中注册多个组件的进程。可以用 `new FastCache()` 使用默认配置。缓存操作须在 Swoole 协程内调用，并等待 Socket 就绪。CLI 中可以用 `Swoole\Coroutine\run()` 建立协程环境。缓存进程启动时会清理上次异常退出留下的 Socket 文件。运行中的服务实例须使用各自独立的 Socket 路径。
 
 ## 配置
 
@@ -46,7 +51,7 @@ $server->start();
                                    └─ 命令分发 → 普通值 / 哈希 / 队列
 ```
 
-- **跨 worker 共享。** `attachToServer()` 将缓存子进程挂到 Swoole Server。数据集中保存在这个子进程，所有应用 worker 都通过同一个 Unix Socket 访问。普通值、哈希和队列使用独立的存储，同名 key 可以共存，共用子进程的 PHP `memory_limit`。
+- **跨 worker 共享。** `attachRegistry()` 向调用方提供的 `ProcessRegistry` 注册缓存子进程，调用方负责托管和启动。数据集中保存在这个子进程，所有应用 worker 都通过同一个 Unix Socket 访问。普通值、哈希和队列使用独立的存储，同名 key 可以共存，共用子进程的 PHP `memory_limit`。
 - **请求与响应。** 客户端为每次操作建立一条协程 Socket 连接，将操作码、key 和参数编码为 PHP 序列化消息。请求与响应都以 4 字节无符号消息体长度开头，只有请求在长度后额外携带 8 字节截止时间。子进程按操作码执行并回包，随后关闭连接。消息体按长度分段读取，完整收到后再解码。
 - **TTL 与哈希扫描。** 普通值的到期时间通过最小堆维护，每个带 TTL 的 key 只对应一个堆节点。清理协程按到期顺序分批删除，读取时也会立即检查是否过期。哈希单独记录字段插入顺序，扫描游标包含哈希实例标识和下一字段位置。
 - **队列等待。** 每个队列对应一个 Swoole 协程 Channel。队列为空时挂起出队协程，队列满时挂起入队协程，其他连接仍可继续执行。消息先出队再回包，连接中途断开时，已出队的消息可能丢失。

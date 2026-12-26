@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\FastCache;
 
+use EasySwoole\Process\ProcessRegistry;
 use EasySwoole\Process\Socket\UnixProcessConfig;
 use EasySwoole\FastCache\Client\UnixClient;
 use EasySwoole\FastCache\Protocol\Command;
@@ -13,8 +14,6 @@ use EasySwoole\FastCache\Server\CacheProcess;
 use InvalidArgumentException;
 use RuntimeException;
 use Swoole\Coroutine;
-use Swoole\Process;
-use Swoole\Server;
 
 class FastCache
 {
@@ -70,23 +69,18 @@ class FastCache
         );
     }
 
-    private function createProcess(): Process
+    public function attachRegistry(ProcessRegistry $registry): void
     {
-        $config = new UnixProcessConfig($this->socketPath);
+        $processId = 'fast-cache-' . substr(hash('sha256', $this->socketPath), 0, 48);
+        $config = new UnixProcessConfig($this->socketPath, $processId);
         $config->setProcessName($this->config->serverName . '-FastCache');
+        $config->setProcessGroup('FastCache');
 
-        return (new CacheProcess(
+        $registry->addProcess(new CacheProcess(
             $config,
             $this->config->timeout,
             $this->config->maxMemLimit,
-        ))->getSwooleProcess();
-    }
-
-    public function attachToServer(Server $server): void
-    {
-        if ($server->addProcess($this->createProcess()) === false) {
-            throw new RuntimeException('Could not attach the FastCache process');
-        }
+        ));
     }
 
     public function set(

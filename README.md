@@ -1,10 +1,10 @@
 # FastCache
 
-FastCache 通过 Unix Socket 将请求发送给一个继承 EasySwoole Component `AbstractUnixProcess` 的 Swoole 自定义进程。应用 worker 共享该进程中的内存数据。进程退出后数据会丢失。需要持久化时请使用 Redis 等支持持久化的服务。
+FastCache 通过 Unix Socket 将请求发送给一个继承 EasySwoole Process `AbstractUnixProcess` 的 Swoole 自定义进程。应用 worker 共享该进程中的内存数据。进程退出后数据会丢失。需要持久化时请使用 Redis 等支持持久化的服务。
 
 ## 使用方式
 
-需要 PHP 8.1+、Swoole 5.0+ 和 Composer。Socket 路径请使用应用可写目录下的绝对路径，每个服务实例使用独立路径，Socket 只供可信的应用进程访问。
+3.x 需要 PHP 8.2+、Swoole 6.2+、EasySwoole Process 1.0.3+ 和 Composer。Socket 路径请使用应用可写目录下的绝对路径，每个服务实例使用独立路径，Socket 只供可信的应用进程访问。
 
 ```php
 use EasySwoole\FastCache\Config;

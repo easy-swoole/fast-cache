@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace EasySwoole\FastCache\Server;
 
-use EasySwoole\Component\Process\Socket\AbstractUnixProcess;
-use EasySwoole\Component\Process\Socket\UnixProcessConfig;
+use EasySwoole\Process\Socket\AbstractUnixProcess;
+use EasySwoole\Process\Socket\UnixProcessConfig;
 use EasySwoole\FastCache\Protocol\Command;
 use EasySwoole\FastCache\Protocol\PacketCodec;
 use EasySwoole\FastCache\Protocol\PacketReader;
@@ -19,6 +19,7 @@ use Swoole\Coroutine\Socket;
 /** @internal */
 final class CacheProcess extends AbstractUnixProcess
 {
+    private bool $isStop = false;
     private ValueStore $values;
     private QueueStore $queues;
     private CommandHandler $handler;
@@ -36,38 +37,32 @@ final class CacheProcess extends AbstractUnixProcess
         $this->handler = new CommandHandler($this->values, new HashStore(), $this->queues);
     }
 
-    public function run($arg): void
+    protected function run(mixed $arg): void
     {
         if (ini_set('memory_limit', $this->maxMemLimit) === false) {
             throw new RuntimeException("Could not set FastCache memory_limit to {$this->maxMemLimit}");
         }
 
-        $socketPath = $this->getConfig()->getSocketFile();
-        if (is_link($socketPath) || (file_exists($socketPath) && filetype($socketPath) !== 'socket')) {
-            throw new RuntimeException("FastCache socket path is occupied by a non-socket file: {$socketPath}");
-        }
-
         $mask = umask(0077);
         try {
-            if (Coroutine::create($this->runExpirationSweep(...)) === false) {
-                throw new RuntimeException('Could not start FastCache expiration coroutine');
-            }
             parent::run($arg);
         } finally {
-            $this->isShutDown = true;
             umask($mask);
-            if (isset($this->socketServer) && file_exists($socketPath) && filetype($socketPath) === 'socket') {
-                unlink($socketPath);
-            }
+        }
+    }
+
+    protected function onListenReady(): void
+    {
+        if (Coroutine::create($this->runExpirationSweep(...)) === false) {
+            throw new RuntimeException('Could not start FastCache expiration coroutine');
         }
     }
 
     protected function onShutDown(): void
     {
-        $this->isShutDown = true;
-        if (isset($this->socketServer)) {
-            parent::onShutDown();
-        }
+        $this->isStop = true;
+        $ownsSocket = $this->getSocketServer() !== null;
+        parent::onShutDown();
         $this->queues->closeAll();
 
         $connections = $this->connections;
@@ -75,11 +70,19 @@ final class CacheProcess extends AbstractUnixProcess
         foreach ($connections as $connection) {
             $connection->close();
         }
+
+        $socketPath = $this->getConfig()->getSocketFile();
+        clearstatcache(true, $socketPath);
+        if ($ownsSocket && !is_link($socketPath) && file_exists($socketPath)
+            && filetype($socketPath) === 'socket'
+        ) {
+            unlink($socketPath);
+        }
     }
 
-    public function onAccept(Socket $socket): void
+    protected function onAccept(Socket $socket): void
     {
-        if ($this->isShutDown) {
+        if ($this->isStop) {
             $socket->close();
             return;
         }
@@ -88,7 +91,7 @@ final class CacheProcess extends AbstractUnixProcess
         $this->connections[$connectionId] = $socket;
         try {
             $request = PacketReader::readRequest($socket, hrtime(true) / 1_000_000_000 + $this->timeout);
-            if ($request === null || $this->isShutDown) {
+            if ($request === null || $this->isStop) {
                 return;
             }
 
@@ -103,7 +106,7 @@ final class CacheProcess extends AbstractUnixProcess
             }
 
             $sendTimeout = $endLine - hrtime(true) / 1_000_000_000;
-            if (!$this->isShutDown && $sendTimeout > 0) {
+            if (!$this->isStop && $sendTimeout > 0) {
                 $socket->sendAll($response, $sendTimeout);
             }
         } finally {
@@ -116,7 +119,7 @@ final class CacheProcess extends AbstractUnixProcess
 
     private function runExpirationSweep(): void
     {
-        while (!$this->isShutDown) {
+        while (!$this->isStop) {
             $count = $this->values->purgeExpired(256);
             Coroutine::sleep($count === 256 ? 0.001 : 0.1);
         }

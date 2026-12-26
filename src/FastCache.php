@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\FastCache;
 
-use EasySwoole\Component\Process\Socket\UnixProcessConfig;
+use EasySwoole\Process\Socket\UnixProcessConfig;
 use EasySwoole\FastCache\Client\UnixClient;
 use EasySwoole\FastCache\Protocol\Command;
 use EasySwoole\FastCache\Protocol\OpCode;
@@ -72,16 +72,14 @@ class FastCache
 
     private function createProcess(): Process
     {
-        $config = new UnixProcessConfig();
+        $config = new UnixProcessConfig($this->socketPath);
         $config->setProcessName($this->config->serverName . '-FastCache');
-        $config->setSocketFile($this->socketPath);
-        $config->setPipeType(UnixProcessConfig::PIPE_TYPE_NONE);
 
         return (new CacheProcess(
             $config,
             $this->config->timeout,
             $this->config->maxMemLimit,
-        ))->getProcess();
+        ))->getSwooleProcess();
     }
 
     public function attachToServer(Server $server): void
